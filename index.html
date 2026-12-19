@@ -1,0 +1,346 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Painting 2W — Inventory, MRP & FEFO System</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.x.x/dist/cdn.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body class="bg-slate-100 text-slate-800 antialiased" x-data="inventoryApp()" x-init="init()">
+
+  <!-- LOGIN SCREEN -->
+  <template x-if="!session.user">
+    <div class="min-h-screen flex items-center justify-center p-4">
+      <div class="w-full max-w-md bg-white rounded-2xl shadow-lg border border-slate-200 p-6">
+        <div class="mb-6">
+          <p class="text-xs font-semibold uppercase tracking-wider text-sky-700" x-text="config.PLANT_LABEL"></p>
+          <h1 class="text-2xl font-bold text-slate-900 mt-1" x-text="config.APP_NAME"></h1>
+          <p class="text-sm text-slate-500 mt-1">Login menggunakan akun aktif di <code class="bg-slate-100 px-1.5 py-0.5 rounded">Master_User</code>.</p>
+        </div>
+
+        <template x-if="authError">
+          <div class="mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-sm" x-text="authError"></div>
+        </template>
+
+        <form @submit.prevent="login()" class="space-y-4">
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Username / User_ID</label>
+            <input type="text" x-model="loginForm.username" required placeholder="contoh: bangdes atau op_mix"
+              class="w-full rounded-lg border-slate-300 border px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500 focus:outline-none" />
+          </div>
+          <div>
+            <label class="block text-sm font-medium text-slate-700 mb-1">Password</label>
+            <input type="password" x-model="loginForm.password" required placeholder="••••••"
+              class="w-full rounded-lg border-slate-300 border px-3 py-2 text-sm focus:ring-2 focus:ring-sky-500 focus:outline-none" />
+          </div>
+          <button type="submit" :disabled="loading"
+            class="w-full py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white font-semibold text-sm disabled:opacity-50">
+            <span x-text="loading ? 'Memverifikasi...' : 'Masuk Sistem'"></span>
+          </button>
+        </form>
+      </div>
+    </div>
+  </template>
+
+  <!-- MAIN WORKSPACE -->
+  <template x-if="session.user">
+    <div class="min-h-screen flex flex-col">
+      <header class="bg-slate-900 text-white sticky top-0 z-30 shadow">
+        <div class="max-w-7xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="font-bold text-base tracking-tight" x-text="config.APP_NAME"></span>
+              <span class="text-xs px-2 py-0.5 rounded bg-sky-500/20 text-sky-300 border border-sky-400/30" x-text="session.user.Role"></span>
+            </div>
+            <p class="text-xs text-slate-400" x-text="`${config.PLANT_LABEL} • PIC: ${session.user.Nama_Lengkap || session.user.Username}`"></p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <button @click="runAlertEngine(false)" :disabled="loading"
+              class="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-slate-950 font-semibold text-xs">
+              Cek &amp; Kirim Email Alert
+            </button>
+            <button @click="refreshAll()" :disabled="loading"
+              class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs border border-slate-700">
+              Refresh
+            </button>
+            <button @click="logout()"
+              class="px-3 py-1.5 rounded-lg bg-red-600/90 hover:bg-red-600 text-xs font-medium">
+              Logout
+            </button>
+          </div>
+        </div>
+
+        <nav class="bg-slate-800 border-t border-slate-700">
+          <div class="max-w-7xl mx-auto px-4 flex gap-1 overflow-x-auto text-sm">
+            <template x-for="tab in tabs" :key="tab.id">
+              <button @click="switchTab(tab.id)"
+                :class="activeTab === tab.id ? 'bg-white text-slate-900 font-semibold' : 'text-slate-300 hover:bg-slate-700'"
+                class="px-4 py-2.5 rounded-t-lg whitespace-nowrap transition">
+                <span x-text="tab.label"></span>
+              </button>
+            </template>
+          </div>
+        </nav>
+      </header>
+
+      <div class="max-w-7xl w-full mx-auto px-4 pt-4">
+        <template x-if="toast.message">
+          <div :class="toast.type === 'error' ? 'bg-red-50 border-red-300 text-red-800' : 'bg-emerald-50 border-emerald-300 text-emerald-800'"
+            class="p-3 rounded-xl border text-sm flex items-center justify-between gap-3">
+            <span x-text="toast.message"></span>
+            <button @click="toast.message = ''" class="text-xs font-bold">✕</button>
+          </div>
+        </template>
+      </div>
+
+      <main class="max-w-7xl w-full mx-auto px-4 py-5 flex-1 space-y-6">
+        <!-- TAB 1: DASHBOARD -->
+        <section x-show="activeTab === 'dashboard'" class="space-y-6">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+              <p class="text-xs text-slate-500">Total Stok Valid (Non-Lock)</p>
+              <p class="text-2xl font-bold text-slate-900 mt-1" x-text="`${totalValidLiter().toFixed(3)} L`"></p>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+              <p class="text-xs text-slate-500">Stok Terblokir 1 Lot Expired</p>
+              <p class="text-2xl font-bold text-red-600 mt-1" x-text="`${totalLockedLiter().toFixed(3)} L`"></p>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+              <p class="text-xs text-slate-500">Reminder Stok (ROP / Risk)</p>
+              <p class="text-2xl font-bold text-amber-600 mt-1" x-text="lowStockCount()"></p>
+            </div>
+            <div class="bg-white p-4 rounded-xl border border-slate-200 shadow-sm">
+              <p class="text-xs text-slate-500">Alert Terbuka (OPEN)</p>
+              <p class="text-2xl font-bold text-rose-700 mt-1" x-text="openAlertCount()"></p>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+              <h2 class="font-semibold text-slate-800 mb-3">Okupansi Kapasitas Rak (%)</h2>
+              <canvas id="rackChart" height="180"></canvas>
+            </div>
+            <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+              <h2 class="font-semibold text-slate-800 mb-3">Ringkasan Stok Valid vs Terblokir per Material</h2>
+              <div class="overflow-x-auto">
+                <table class="w-full text-xs text-left border-collapse">
+                  <thead>
+                    <tr class="bg-slate-100 text-slate-600">
+                      <th class="p-2 border">Material</th>
+                      <th class="p-2 border text-right">Valid (L)</th>
+                      <th class="p-2 border text-right">Locked (L)</th>
+                      <th class="p-2 border text-right">ROP (L)</th>
+                      <th class="p-2 border">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <template x-for="s in data.summary" :key="s.Material_ID">
+                      <tr>
+                        <td class="p-2 border font-mono" x-text="s.Material_ID"></td>
+                        <td class="p-2 border text-right" x-text="Number(s.Stok_Valid_L || 0).toFixed(3)"></td>
+                        <td class="p-2 border text-right text-red-600 font-semibold" x-text="Number(s.Stok_Terblokir_Lot_L || 0).toFixed(3)"></td>
+                        <td class="p-2 border text-right" x-text="Number(s.ROP_L || 0).toFixed(3)"></td>
+                        <td class="p-2 border">
+                          <span :class="statusBadge(s.Status_Stok)" class="px-2 py-0.5 rounded text-[11px] font-semibold" x-text="s.Status_Stok"></span>
+                        </td>
+                      </tr>
+                    </template>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: MRP CALCULATOR -->
+        <section x-show="activeTab === 'mrp'" class="space-y-6">
+          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm">
+            <h2 class="text-lg font-bold text-slate-900 mb-4">Kalkulator MRP &amp; Mixing Ratio (Cat : Hardener : Thinner)</h2>
+            <div class="grid grid-cols-1 md:grid-cols-4 gap-4">
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Formula BOM</label>
+                <select x-model="mrpForm.formula_id" class="w-full border rounded-lg px-3 py-2 text-sm">
+                  <option value="">-- Pilih Formula --</option>
+                  <template x-for="f in data.formulas" :key="f.Formula_ID">
+                    <option :value="f.Formula_ID" x-text="`${f.Formula_ID} • ${f.Model_Unit} (${f.Kode_Warna})`"></option>
+                  </template>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Target Unit Produksi</label>
+                <input type="number" min="1" x-model.number="mrpForm.target_unit" class="w-full border rounded-lg px-3 py-2 text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-medium text-slate-600 mb-1">Tanggal Produksi</label>
+                <input type="date" x-model="mrpForm.tgl_produksi" class="w-full border rounded-lg px-3 py-2 text-sm" />
+              </div>
+              <div class="flex items-end gap-2">
+                <button @click="calcMrp()" class="flex-1 bg-slate-900 hover:bg-slate-800 text-white rounded-lg py-2 text-sm font-semibold">Hitung</button>
+                <button @click="saveMrp()" class="bg-sky-600 hover:bg-sky-700 text-white rounded-lg px-3 py-2 text-sm font-semibold">Simpan</button>
+              </div>
+            </div>
+
+            <template x-if="mrpResult">
+              <div class="mt-6 grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="p-4 rounded-xl bg-slate-50 border">
+                  <p class="text-xs text-slate-500">Kebutuhan Cat</p>
+                  <p class="text-xl font-bold" x-text="`${Number(mrpResult.Kebutuhan_Cat_L || 0).toFixed(3)} L`"></p>
+                  <p class="text-xs mt-1">Stok Valid: <b x-text="Number(mrpResult.Stok_Valid_Cat_L || 0).toFixed(3)"></b> L | Shortage: <b class="text-red-600" x-text="Number(mrpResult.Net_Req_Cat_L || 0).toFixed(3)"></b> L</p>
+                </div>
+                <div class="p-4 rounded-xl bg-slate-50 border">
+                  <p class="text-xs text-slate-500">Kebutuhan Hardener</p>
+                  <p class="text-xl font-bold" x-text="`${Number(mrpResult.Kebutuhan_Hardener_L || 0).toFixed(3)} L`"></p>
+                  <p class="text-xs mt-1">Stok Valid: <b x-text="Number(mrpResult.Stok_Valid_Hardener_L || 0).toFixed(3)"></b> L | Shortage: <b class="text-red-600" x-text="Number(mrpResult.Net_Req_Hardener_L || 0).toFixed(3)"></b> L</p>
+                </div>
+                <div class="p-4 rounded-xl bg-slate-50 border">
+                  <p class="text-xs text-slate-500">Kebutuhan Thinner</p>
+                  <p class="text-xl font-bold" x-text="`${Number(mrpResult.Kebutuhan_Thinner_L || 0).toFixed(3)} L`"></p>
+                  <p class="text-xs mt-1">Stok Valid: <b x-text="Number(mrpResult.Stok_Valid_Thinner_L || 0).toFixed(3)"></b> L | Shortage: <b class="text-red-600" x-text="Number(mrpResult.Net_Req_Thinner_L || 0).toFixed(3)"></b> L</p>
+                </div>
+              </div>
+            </template>
+          </div>
+        </section>
+
+        <!-- TAB 3: TRANSAKSI IN / OUT -->
+        <section x-show="activeTab === 'trx'" class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+            <h2 class="font-bold text-slate-900">Penerimaan Stok (IN + Cek Kapasitas Rak)</h2>
+            <select x-model="trxInForm.material_id" class="w-full border rounded-lg px-3 py-2 text-sm">
+              <option value="">-- Pilih Material --</option>
+              <template x-for="m in data.materials" :key="m.Material_ID">
+                <option :value="m.Material_ID" x-text="`${m.Material_ID} - ${m.Nama_Material}`"></option>
+              </template>
+            </select>
+            <div class="grid grid-cols-2 gap-3">
+              <input type="text" x-model="trxInForm.no_lot_pabrik" placeholder="No Lot Pabrik" class="border rounded-lg px-3 py-2 text-sm" />
+              <select x-model="trxInForm.rak_id" class="border rounded-lg px-3 py-2 text-sm">
+                <option value="">-- Pilih Rak --</option>
+                <template x-for="r in data.racks" :key="r.Rak_ID">
+                  <option :value="r.Rak_ID" x-text="`${r.Rak_ID} (${r.Okupansi_Pct}%)`"></option>
+                </template>
+              </select>
+            </div>
+            <div class="grid grid-cols-3 gap-3">
+              <input type="number" min="1" x-model.number="trxInForm.qty_kaleng" placeholder="Jml Kaleng" class="border rounded-lg px-3 py-2 text-sm" />
+              <input type="number" step="0.001" min="0.001" x-model.number="trxInForm.qty_liter" placeholder="Total Liter" class="border rounded-lg px-3 py-2 text-sm" />
+              <input type="date" x-model="trxInForm.tgl_expired" class="border rounded-lg px-3 py-2 text-sm" />
+            </div>
+            <button @click="submitTrxIn()" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg py-2 text-sm font-semibold">Simpan Transaksi IN</button>
+          </div>
+
+          <div class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="font-bold text-slate-900">Pengeluaran Produksi (OUT + FEFO &amp; Lock Check)</h2>
+              <button @click="toggleScanner()" class="text-xs px-3 py-1 rounded bg-slate-800 text-white" x-text="scannerActive ? 'Tutup Kamera' : 'Scan QR Batch'"></button>
+            </div>
+            <div id="qr-reader" class="w-full rounded-lg overflow-hidden" x-show="scannerActive"></div>
+            <select x-model="trxOutForm.batch_id" class="w-full border rounded-lg px-3 py-2 text-sm">
+              <option value="">-- Pilih / Scan Batch_ID --</option>
+              <template x-for="b in data.batches" :key="b.Batch_ID">
+                <option :value="b.Batch_ID" :disabled="b.Lot_Status_Agg === 'LOT_EXPIRED_LOCK'"
+                  x-text="`${b.Batch_ID} | ${b.Lot_Key} | Sisa ${b.Sisa_Liter}L | ${b.Lot_Status_Agg}`"></option>
+              </template>
+            </select>
+            <div class="grid grid-cols-2 gap-3">
+              <input type="number" step="0.001" min="0.001" x-model.number="trxOutForm.qty_liter" placeholder="Qty Keluar (L)" class="border rounded-lg px-3 py-2 text-sm" />
+              <input type="text" x-model="trxOutForm.referensi_plan_id" placeholder="Ref Plan ID (opsional)" class="border rounded-lg px-3 py-2 text-sm" />
+            </div>
+            <input type="text" x-model="trxOutForm.override_fefo_reason" placeholder="Alasan override jika bukan batch FEFO teratas" class="w-full border rounded-lg px-3 py-2 text-sm" />
+            <button @click="submitTrxOut()" class="w-full bg-slate-900 hover:bg-slate-800 text-white rounded-lg py-2 text-sm font-semibold">Proses Transaksi OUT</button>
+          </div>
+        </section>
+
+        <!-- TAB 4: BATCH & 1 LOT LOCK -->
+        <section x-show="activeTab === 'batches'" class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <h2 class="font-bold text-slate-900">Inventory Batch &amp; Kontrol 1 Lot Sama</h2>
+            <div class="flex flex-wrap gap-2">
+              <input type="text" x-model="lockForm.lot_key" placeholder="Lot_Key (contoh: MAT-CAT-01|LOT-EXP-99)" class="border rounded-lg px-3 py-1.5 text-sm" />
+              <input type="text" x-model="lockForm.qc_ref_no" placeholder="No Berita Acara / QC_Ref_No" class="border rounded-lg px-3 py-1.5 text-sm" />
+              <button @click="quarantineLot(true)" :disabled="!canQuarantine()" class="px-3 py-1.5 rounded-lg bg-red-600 disabled:opacity-40 text-white text-sm font-semibold">Lock 1 Lot</button>
+              <button @click="quarantineLot(false)" :disabled="!canQuarantine()" class="px-3 py-1.5 rounded-lg bg-slate-700 disabled:opacity-40 text-white text-sm font-semibold">Unlock</button>
+            </div>
+          </div>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr class="bg-slate-100 text-slate-600">
+                  <th class="p-2 border">Batch_ID</th>
+                  <th class="p-2 border">Lot_Key</th>
+                  <th class="p-2 border">Rak</th>
+                  <th class="p-2 border text-right">Sisa (L)</th>
+                  <th class="p-2 border text-right">Sisa Hari</th>
+                  <th class="p-2 border">Lot_Status_Agg</th>
+                  <th class="p-2 border text-center">Affected</th>
+                  <th class="p-2 border">QC_Ref</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="b in data.batches" :key="b.Batch_ID">
+                  <tr :class="b.Lot_Status_Agg === 'LOT_EXPIRED_LOCK' ? 'bg-red-50 text-red-900' : ''">
+                    <td class="p-2 border font-mono" x-text="b.Batch_ID"></td>
+                    <td class="p-2 border font-mono" x-text="b.Lot_Key"></td>
+                    <td class="p-2 border" x-text="b.Rak_ID"></td>
+                    <td class="p-2 border text-right" x-text="Number(b.Sisa_Liter || 0).toFixed(3)"></td>
+                    <td class="p-2 border text-right" x-text="b.Sisa_Hari"></td>
+                    <td class="p-2 border font-semibold" x-text="b.Lot_Status_Agg"></td>
+                    <td class="p-2 border text-center" x-text="b.Lot_Affected_Count"></td>
+                    <td class="p-2 border" x-text="b.QC_Ref_No"></td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- TAB 5: ALERTS -->
+        <section x-show="activeTab === 'alerts'" class="bg-white p-5 rounded-xl border border-slate-200 shadow-sm space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="font-bold text-slate-900">Alert Queue Log (Stok Reminder &amp; Expired Lot)</h2>
+            <button @click="runAlertEngine(true)" class="px-3 py-1.5 rounded-lg bg-amber-500 text-slate-950 text-xs font-semibold">Test Kirim Email Digest</button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs text-left border-collapse">
+              <thead>
+                <tr class="bg-slate-100 text-slate-600">
+                  <th class="p-2 border">Tanggal</th>
+                  <th class="p-2 border">Tipe</th>
+                  <th class="p-2 border">Severity</th>
+                  <th class="p-2 border">Ref</th>
+                  <th class="p-2 border">Pesan</th>
+                  <th class="p-2 border">Status</th>
+                  <th class="p-2 border">Aksi</th>
+                </tr>
+              </thead>
+              <tbody>
+                <template x-for="a in data.alerts" :key="a.Alert_ID">
+                  <tr>
+                    <td class="p-2 border whitespace-nowrap" x-text="a.Tgl_Alert"></td>
+                    <td class="p-2 border" x-text="a.Tipe_Alert"></td>
+                    <td class="p-2 border font-semibold" x-text="a.Severity"></td>
+                    <td class="p-2 border font-mono" x-text="a.Ref_Key"></td>
+                    <td class="p-2 border" x-text="a.Pesan"></td>
+                    <td class="p-2 border" x-text="a.Status_Ack"></td>
+                    <td class="p-2 border">
+                      <button x-show="a.Status_Ack !== 'ACK'" @click="ackAlert(a.Alert_ID)"
+                        class="px-2 py-1 rounded bg-emerald-600 text-white text-[11px]">ACK</button>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+  </template>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
